@@ -1,0 +1,1558 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ríos de Asturias — Mapa Interactivo</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- D3.js v7 & TopoJSON Client v3 -->
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <script src="https://unpkg.com/topojson-client@3"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    // Configuración de colores temáticos de Asturias y tipografía Inter
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            asturias: {
+              blue: '#0066CC',
+              dark: '#004A99',
+              gold: '#F5B800',
+              light: '#EBF4FF'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Polígonos base de Asturias (78 concejos) */
+    .concejo-bg {
+      fill: #eef2f6;
+      stroke: #cbd5e1;
+      stroke-width: 0.6;
+      stroke-linejoin: round;
+      transition: stroke-opacity 0.2s ease;
+    }
+
+    .concejos-hidden .concejo-bg {
+      stroke-opacity: 0;
+    }
+
+    /* Línea visible del río */
+    .river-visible {
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+      transition: stroke 0.2s ease, stroke-width 0.2s ease;
+    }
+
+    /* Línea invisible gruesa para facilitar el toque en móvil */
+    .river-hit {
+      fill: none;
+      stroke: transparent;
+      stroke-width: 18px;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      cursor: pointer;
+    }
+
+    .river-group:hover .river-visible {
+      filter: brightness(0.9);
+    }
+
+    /* Etiquetas de los ríos */
+    .river-label {
+      font-family: 'Inter', sans-serif;
+      font-weight: 700;
+      fill: #0f172a;
+      text-anchor: middle;
+      pointer-events: none;
+      paint-order: stroke;
+      stroke: rgba(255, 255, 255, 0.94);
+      stroke-width: 3px;
+      stroke-linejoin: round;
+      user-select: none;
+    }
+
+    /* Etiquetas de los concejos */
+    .concejo-label {
+      font-family: 'Inter', sans-serif;
+      font-weight: 600;
+      fill: #475569;
+      text-anchor: middle;
+      pointer-events: none;
+      paint-order: stroke;
+      stroke: rgba(255, 255, 255, 0.9);
+      stroke-width: 2.2px;
+      stroke-linejoin: round;
+      user-select: none;
+    }
+
+    @keyframes pulse-river {
+      0%, 100% { filter: brightness(1); }
+      50% { filter: brightness(1.22); }
+    }
+
+    .pulse-answer {
+      animation: pulse-river 0.85s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Barra superior fija -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <!-- Icono de agua/río en azul Asturias con acento dorado -->
+          <div class="w-9 h-9 rounded-xl bg-asturias-blue flex items-center justify-center shadow-sm shrink-0">
+            <svg viewBox="0 0 24 24" class="w-5 h-5 text-asturias-gold fill-current" aria-hidden="true">
+              <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 leading-tight">
+              Ríos de Asturias
+            </h1>
+            <p class="text-[11px] sm:text-xs text-slate-500 font-medium">Mapa interactivo · 16 ríos principales</p>
+          </div>
+        </div>
+
+        <button id="btn-reset-mobile" class="lg:hidden px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 active:scale-95 transition">
+          Reiniciar
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Selector de modo -->
+        <div class="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200" role="tablist" aria-label="Modo de juego">
+          <button data-mode="practice" class="mode-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition bg-white text-asturias-blue shadow-sm">
+            Práctica
+          </button>
+          <button data-mode="exam" class="mode-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-600 hover:text-slate-900">
+            Examen
+          </button>
+          <button data-mode="review" class="mode-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-600 hover:text-slate-900">
+            Repaso <span id="review-badge" class="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-rose-100 text-rose-700 font-bold">0</span>
+          </button>
+        </div>
+
+        <!-- Interruptor Desembocadura (activo por defecto) -->
+        <label id="toggle-mouth-wrap" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-white cursor-pointer select-none transition">
+          <input id="toggle-mouth" type="checkbox" class="sr-only peer" checked />
+          <div class="relative w-9 h-5 bg-slate-300 rounded-full peer peer-checked:bg-asturias-blue transition-colors">
+            <div class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform peer-checked:translate-x-4"></div>
+          </div>
+          <span class="text-xs sm:text-sm font-semibold text-slate-700">Desembocadura</span>
+        </label>
+
+        <!-- Interruptor Mostrar ríos (antes Concejos) -->
+        <label id="toggle-rivers-names-wrap" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-white cursor-pointer select-none transition">
+          <input id="toggle-rivers-names" type="checkbox" class="sr-only peer" />
+          <div class="relative w-9 h-5 bg-slate-300 rounded-full peer peer-checked:bg-asturias-blue transition-colors">
+            <div class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform peer-checked:translate-x-4"></div>
+          </div>
+          <span class="text-xs sm:text-sm font-semibold text-slate-700">Mostrar ríos</span>
+        </label>
+
+        <!-- Interruptor Mostrar concejos (antes Mostrar nombres, bloqueado en modo Examen) -->
+        <label id="toggle-names-wrap" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-white cursor-pointer select-none transition">
+          <input id="toggle-names" type="checkbox" class="sr-only peer" />
+          <div class="relative w-9 h-5 bg-slate-300 rounded-full peer peer-checked:bg-asturias-blue transition-colors">
+            <div class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform peer-checked:translate-x-4"></div>
+          </div>
+          <span class="text-xs sm:text-sm font-semibold text-slate-700">Mostrar concejos</span>
+        </label>
+
+        <!-- Interruptor Dividir concejos -->
+        <label id="toggle-concejos-wrap" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-white cursor-pointer select-none transition">
+          <input id="toggle-concejos" type="checkbox" class="sr-only peer" checked />
+          <div class="relative w-9 h-5 bg-slate-300 rounded-full peer peer-checked:bg-asturias-blue transition-colors">
+            <div class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform peer-checked:translate-x-4"></div>
+          </div>
+          <span class="text-xs sm:text-sm font-semibold text-slate-700">Dividir concejos</span>
+        </label>
+
+        <button id="btn-reset-desktop" class="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition">
+          Reiniciar
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Contenido principal -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-3 flex flex-col gap-3">
+
+    <!-- Tarjeta de pregunta + Estadísticas -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+      <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-4 flex flex-col justify-center">
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <div class="flex items-center gap-2">
+            <span id="mode-indicator" class="text-[11px] font-bold uppercase tracking-wider text-asturias-blue bg-asturias-light px-2.5 py-0.5 rounded-full">
+              Modo Práctica
+            </span>
+            <span id="basin-indicator" class="hidden text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full"></span>
+          </div>
+          <span id="progress-text" class="text-xs font-bold text-slate-500">0 / 16</span>
+        </div>
+        <div class="flex flex-wrap items-baseline gap-2">
+          <span id="question-prefix" class="text-sm sm:text-base text-slate-600 font-medium">Localiza el río:</span>
+          <h2 id="question-name" class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+            Cargando mapa...
+          </h2>
+        </div>
+
+        <!-- Fase 2: Pregunta de desembocadura -->
+        <div id="mouth-panel" class="hidden mt-3 pt-3 border-t border-slate-100">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <span class="text-xs font-bold text-asturias-dark">
+              ¿Dónde desemboca el río <span id="mouth-river-label">este río</span>?
+            </span>
+            <button id="mouth-skip" type="button" class="text-[11px] font-semibold text-slate-500 hover:text-slate-800 underline">
+              Saltar
+            </button>
+          </div>
+          <div id="mouth-options" class="grid grid-cols-2 gap-2"></div>
+        </div>
+
+        <!-- Fase 3: Pregunta de concejos cercanos (SÍ / NO) -->
+        <div id="concejos-panel" class="hidden mt-3 pt-3 border-t border-slate-100">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <span id="concejos-question-text" class="text-xs font-bold text-asturias-dark">
+              ¿Por cuál de estos concejos pasa el río?
+            </span>
+            <button id="concejos-skip" type="button" class="text-[11px] font-semibold text-slate-500 hover:text-slate-800 underline">
+              Saltar
+            </button>
+          </div>
+          <div id="concejos-options" class="grid grid-cols-2 gap-2"></div>
+        </div>
+
+        <!-- Barra de feedback inmediato -->
+        <div id="feedback-bar" class="mt-2 min-h-[24px] text-xs sm:text-sm font-semibold flex items-center gap-1.5 text-slate-500">
+          Pulsa sobre el trazado del río en el mapa.
+        </div>
+      </div>
+
+      <!-- Tarjetas de estadísticas en tiempo real -->
+      <div class="lg:col-span-5 grid grid-cols-4 gap-2">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-2.5 sm:p-3 text-center flex flex-col justify-center">
+          <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-600">Aciertos</span>
+          <span id="stat-hits" class="text-lg sm:text-2xl font-extrabold text-emerald-700">0</span>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-2.5 sm:p-3 text-center flex flex-col justify-center">
+          <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-rose-600">Errores</span>
+          <span id="stat-misses" class="text-lg sm:text-2xl font-extrabold text-rose-700">0</span>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-2.5 sm:p-3 text-center flex flex-col justify-center">
+          <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-600">Racha</span>
+          <span id="stat-streak" class="text-lg sm:text-2xl font-extrabold text-amber-600">0</span>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-2.5 sm:p-3 text-center flex flex-col justify-center">
+          <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-asturias-blue">Precisión</span>
+          <span id="stat-accuracy" class="text-lg sm:text-2xl font-extrabold text-asturias-blue">0%</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Contenedor del Mapa Vectorial -->
+    <section class="relative bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex-1 min-h-[420px] sm:min-h-[540px]">
+      <!-- Overlay de carga -->
+      <div id="map-loader" class="absolute inset-0 z-20 bg-white/90 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-6 text-center">
+        <div class="w-10 h-10 border-4 border-slate-200 border-t-asturias-blue rounded-full animate-spin"></div>
+        <p class="text-sm font-semibold text-slate-700">Cargando cartografía de Asturias y trazado de ríos...</p>
+      </div>
+
+      <!-- Contenedor SVG de D3 -->
+      <div id="map-container" class="w-full h-full min-h-[420px] sm:min-h-[540px] bg-sky-50/70"></div>
+
+      <!-- Tooltip flotante (escritorio cuando "Mostrar nombres" está activo) -->
+      <div id="map-tooltip" class="hidden fixed z-40 pointer-events-none px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-xs font-semibold shadow-lg"></div>
+
+      <!-- Controles de zoom -->
+      <div class="absolute bottom-3 right-3 z-10 flex flex-col gap-1.5">
+        <button id="zoom-in" title="Acercar" class="w-9 h-9 rounded-xl bg-white/95 hover:bg-white border border-slate-200 shadow-sm text-slate-700 font-bold text-lg flex items-center justify-center active:scale-95 transition">+</button>
+        <button id="zoom-out" title="Alejar" class="w-9 h-9 rounded-xl bg-white/95 hover:bg-white border border-slate-200 shadow-sm text-slate-700 font-bold text-lg flex items-center justify-center active:scale-95 transition">−</button>
+        <button id="zoom-reset" title="Centrar mapa" class="w-9 h-9 rounded-xl bg-white/95 hover:bg-white border border-slate-200 shadow-sm text-slate-700 text-xs font-bold flex items-center justify-center active:scale-95 transition">↺</button>
+      </div>
+
+      <!-- Leyenda -->
+      <div class="absolute bottom-3 left-3 z-10 bg-white/90 backdrop-blur-sm border border-slate-200 rounded-xl px-3 py-1.5 shadow-sm flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-600">
+        <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-sky-500"></span>Pendiente</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-emerald-500"></span>Resuelto (todo)</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-rose-500"></span>Error</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1 rounded-full bg-amber-400"></span>En curso / Solución</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal de resultados -->
+  <div id="results-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="p-5 sm:p-6 border-b border-slate-100 text-center">
+        <p id="modal-subtitle" class="text-xs font-bold uppercase tracking-wider text-asturias-blue mb-1">Resultados</p>
+        <h3 id="modal-title" class="text-2xl font-extrabold text-slate-900">Ronda completada</h3>
+        <div class="mt-4 inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-asturias-light border-2 border-asturias-blue/20">
+          <span id="modal-grade" class="text-3xl font-extrabold text-asturias-blue">10</span>
+        </div>
+        <div class="mt-4 grid grid-cols-3 gap-2 text-center">
+          <div class="bg-emerald-50 rounded-xl p-2">
+            <div class="text-[11px] font-bold text-emerald-700">Aciertos</div>
+            <div id="modal-hits" class="text-lg font-extrabold text-emerald-800">0</div>
+          </div>
+          <div class="bg-rose-50 rounded-xl p-2">
+            <div class="text-[11px] font-bold text-rose-700">Errores</div>
+            <div id="modal-misses" class="text-lg font-extrabold text-rose-800">0</div>
+          </div>
+          <div class="bg-slate-100 rounded-xl p-2">
+            <div class="text-[11px] font-bold text-slate-600">Precisión</div>
+            <div id="modal-acc" class="text-lg font-extrabold text-slate-800">0%</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="modal-failed-section" class="p-5 overflow-y-auto flex-1">
+        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Ríos a repasar</h4>
+        <div id="modal-failed-list" class="flex flex-wrap gap-1.5"></div>
+      </div>
+
+      <div class="p-4 bg-slate-50 border-t border-slate-100 flex flex-wrap justify-end gap-2">
+        <button id="modal-close" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-200 transition">Cerrar</button>
+        <button id="modal-review-btn" class="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 transition">Repasar fallos</button>
+        <button id="modal-restart-btn" class="px-4 py-2 rounded-xl text-sm font-semibold bg-asturias-blue text-white hover:bg-asturias-dark transition">Nueva ronda</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de confirmación para reiniciar -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-5 text-center">
+      <h3 class="text-lg font-bold text-slate-900">¿Reiniciar progreso?</h3>
+      <p class="text-sm text-slate-500 mt-1.5">Se pondrá a cero la ronda actual y podrás elegir si conservas el historial de fallos.</p>
+      <div class="mt-4 flex flex-col gap-2">
+        <button id="confirm-round-only" class="w-full px-4 py-2 rounded-xl text-sm font-semibold bg-asturias-blue text-white hover:bg-asturias-dark transition">
+          Reiniciar solo esta ronda
+        </button>
+        <button id="confirm-all" class="w-full px-4 py-2 rounded-xl text-sm font-semibold bg-rose-100 text-rose-700 hover:bg-rose-200 transition">
+          Borrar también historial de fallos
+        </button>
+        <button id="confirm-cancel" class="w-full px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const STORAGE_KEY = 'asturias_rios_quiz_v2';
+      const TOPO_URLS = [
+        'https://cdn.jsdelivr.net/npm/es-atlas@0.6.0/es/municipalities.json',
+        'https://unpkg.com/es-atlas@0.5.0/es/municipalities.json'
+      ];
+
+      // 16 principales ríos de Asturias con trazado, desembocadura, concejos por los que pasa y concejos cercanos
+      const RIVERS = [
+        // Cuenca Occidental
+        {
+          id: 'eo',
+          name: 'Eo',
+          basin: 'Cuenca Occidental',
+          mouth: 'Mar Cantábrico / Ría del Eo',
+          width: 3.8,
+          coords: [
+            [-7.10, 43.14], [-7.08, 43.22], [-7.12, 43.30], [-7.10, 43.38],
+            [-7.06, 43.44], [-7.05, 43.49], [-7.03, 43.54]
+          ],
+          concejos: ['San Tirso de Abres', 'Vegadeo', 'Castropol'],
+          concejosCercanos: ['Taramundi', 'Villanueva de Oscos', 'Tapia de Casariego', 'El Franco', 'Coaña']
+        },
+        {
+          id: 'navia',
+          name: 'Navia',
+          basin: 'Cuenca Occidental',
+          mouth: 'Mar Cantábrico',
+          width: 4.5,
+          coords: [
+            [-6.89, 42.99], [-6.86, 43.09], [-6.88, 43.17], [-6.85, 43.24],
+            [-6.81, 43.32], [-6.78, 43.40], [-6.74, 43.47], [-6.72, 43.54]
+          ],
+          concejos: ['Ibias', 'Grandas de Salime', 'Pesoz', 'Illano', 'Boal', 'Coaña', 'Navia'],
+          concejosCercanos: ['Allande', 'Tineo', 'Villayón', 'El Franco', 'Valdés', 'Castropol']
+        },
+        {
+          id: 'ibias',
+          name: 'Ibias',
+          basin: 'Cuenca Occidental',
+          mouth: 'Río Navia',
+          width: 3.0,
+          coords: [
+            [-6.62, 42.96], [-6.70, 43.01], [-6.79, 43.04], [-6.86, 43.09]
+          ],
+          concejos: ['Ibias'],
+          concejosCercanos: ['Degaña', 'Cangas del Narcea', 'Allande', 'Grandas de Salime', 'Pesoz']
+        },
+        {
+          id: 'esva',
+          name: 'Esva',
+          basin: 'Cuenca Occidental',
+          mouth: 'Mar Cantábrico',
+          width: 3.4,
+          coords: [
+            [-6.44, 43.29], [-6.45, 43.35], [-6.47, 43.42], [-6.48, 43.49], [-6.46, 43.55]
+          ],
+          concejos: ['Tineo', 'Valdés'],
+          concejosCercanos: ['Salas', 'Cudillero', 'Navia', 'Villayón', 'Allande', 'Pravia']
+        },
+
+        // Cuenca Central
+        {
+          id: 'narcea',
+          name: 'Narcea',
+          basin: 'Cuenca Central',
+          mouth: 'Río Nalón',
+          width: 4.2,
+          coords: [
+            [-6.56, 43.00], [-6.55, 43.11], [-6.51, 43.20], [-6.42, 43.28],
+            [-6.33, 43.35], [-6.23, 43.40], [-6.12, 43.46]
+          ],
+          concejos: ['Cangas del Narcea', 'Tineo', 'Belmonte de Miranda', 'Salas', 'Pravia'],
+          concejosCercanos: ['Degaña', 'Ibias', 'Allande', 'Somiedo', 'Grado', 'Valdés', 'Cudillero']
+        },
+        {
+          id: 'nalon',
+          name: 'Nalón',
+          basin: 'Cuenca Central',
+          mouth: 'Mar Cantábrico',
+          width: 5.0,
+          coords: [
+            [-5.26, 43.09], [-5.36, 43.16], [-5.48, 43.21], [-5.56, 43.24],
+            [-5.65, 43.28], [-5.73, 43.31], [-5.82, 43.32], [-5.90, 43.35],
+            [-5.99, 43.39], [-6.05, 43.43], [-6.12, 43.46], [-6.09, 43.52], [-6.08, 43.56]
+          ],
+          concejos: ['Caso', 'Sobrescobio', 'Laviana', 'San Martín del Rey Aurelio', 'Langreo', 'Oviedo', 'Ribera de Arriba', 'Las Regueras', 'Grado', 'Candamo', 'Pravia', 'Soto del Barco', 'Muros de Nalón'],
+          concejosCercanos: ['Piloña', 'Nava', 'Siero', 'Mieres', 'Morcín', 'Llanera', 'Tineo', 'Salas']
+        },
+        {
+          id: 'trubia',
+          name: 'Trubia',
+          basin: 'Cuenca Central',
+          mouth: 'Río Nalón',
+          width: 3.0,
+          coords: [
+            [-6.05, 43.13], [-6.02, 43.20], [-6.00, 43.26], [-5.98, 43.32], [-5.97, 43.36]
+          ],
+          concejos: ['Quirós', 'Teverga', 'Proaza', 'Santo Adriano', 'Oviedo'],
+          concejosCercanos: ['Lena', 'Riosa', 'Morcín', 'Yernes y Tameza', 'Grado', 'Las Regueras', 'Somiedo']
+        },
+        {
+          id: 'nora',
+          name: 'Nora',
+          basin: 'Cuenca Central',
+          mouth: 'Río Nalón',
+          width: 3.2,
+          coords: [
+            [-5.54, 43.40], [-5.65, 43.39], [-5.76, 43.39], [-5.86, 43.40],
+            [-5.94, 43.41], [-6.00, 43.40]
+          ],
+          concejos: ['Sariego', 'Siero', 'Llanera', 'Oviedo', 'Las Regueras'],
+          concejosCercanos: ['Nava', 'Noreña', 'Langreo', 'Gijón', 'Corvera de Asturias', 'Carreño', 'Grado']
+        },
+        {
+          id: 'caudal',
+          name: 'Caudal',
+          basin: 'Cuenca Central',
+          mouth: 'Río Nalón',
+          width: 3.8,
+          coords: [[-5.78, 43.20], [-5.80, 43.23], [-5.87, 43.26], [-5.88, 43.29], [-5.82, 43.32]],
+          concejos: ['Mieres', 'Morcín', 'Ribera de Arriba'],
+          concejosCercanos: ['Riosa', 'Lena', 'Aller', 'Langreo', 'Oviedo', 'Santo Adriano', 'Quirós']
+        },
+        {
+          id: 'aller',
+          name: 'Aller',
+          basin: 'Cuenca Central',
+          mouth: 'Río Caudal',
+          width: 3.0,
+          coords: [
+            [-5.44, 43.09], [-5.53, 43.12], [-5.62, 43.15], [-5.71, 43.18], [-5.78, 43.20]
+          ],
+          concejos: ['Aller', 'Mieres'],
+          concejosCercanos: ['Lena', 'Sobrescobio', 'Laviana', 'Caso', 'San Martín del Rey Aurelio', 'Riosa']
+        },
+        {
+          id: 'lena',
+          name: 'Lena',
+          basin: 'Cuenca Central',
+          mouth: 'Río Caudal',
+          width: 3.0,
+          coords: [
+            [-5.79, 43.01], [-5.82, 43.08], [-5.83, 43.14], [-5.78, 43.20]
+          ],
+          concejos: ['Lena', 'Mieres'],
+          concejosCercanos: ['Aller', 'Quirós', 'Riosa', 'Morcín', 'Langreo', 'San Martín del Rey Aurelio']
+        },
+        {
+          id: 'pilona',
+          name: 'Piloña',
+          basin: 'Cuenca Central',
+          mouth: 'Río Sella',
+          width: 3.3,
+          coords: [
+            [-5.52, 43.33], [-5.42, 43.35], [-5.33, 43.36], [-5.25, 43.38], [-5.18, 43.39]
+          ],
+          concejos: ['Nava', 'Piloña', 'Parres'],
+          concejosCercanos: ['Bimenes', 'Cabranes', 'Colunga', 'Caravia', 'Caso', 'Ponga', 'Cangas de Onís']
+        },
+
+        // Cuenca Oriental
+        {
+          id: 'sella',
+          name: 'Sella',
+          basin: 'Cuenca Oriental',
+          mouth: 'Mar Cantábrico',
+          width: 4.5,
+          coords: [
+            [-5.06, 43.18], [-5.08, 43.25], [-5.10, 43.30], [-5.13, 43.35],
+            [-5.18, 43.39], [-5.13, 43.43], [-5.08, 43.45], [-5.06, 43.47]
+          ],
+          concejos: ['Ponga', 'Amieva', 'Parres', 'Cangas de Onís', 'Ribadesella'],
+          concejosCercanos: ['Caso', 'Piloña', 'Onís', 'Llanes', 'Colunga', 'Caravia', 'Cabrales']
+        },
+        {
+          id: 'ponga',
+          name: 'Ponga',
+          basin: 'Cuenca Oriental',
+          mouth: 'Río Sella',
+          width: 3.0,
+          coords: [
+            [-5.21, 43.14], [-5.18, 43.19], [-5.14, 43.24], [-5.10, 43.29]
+          ],
+          concejos: ['Ponga', 'Amieva'],
+          concejosCercanos: ['Caso', 'Sobrescobio', 'Piloña', 'Parres', 'Cangas de Onís', 'Onís']
+        },
+        {
+          id: 'cares',
+          name: 'Cares',
+          basin: 'Cuenca Oriental',
+          mouth: 'Río Deva',
+          width: 3.4,
+          coords: [
+            [-4.88, 43.24], [-4.81, 43.28], [-4.74, 43.30], [-4.68, 43.32], [-4.63, 43.33]
+          ],
+          concejos: ['Cabrales', 'Peñamellera Alta', 'Peñamellera Baja'],
+          concejosCercanos: ['Onís', 'Cangas de Onís', 'Llanes', 'Ribadedeva', 'Amieva']
+        },
+        {
+          id: 'deva',
+          name: 'Deva',
+          basin: 'Cuenca Oriental',
+          mouth: 'Mar Cantábrico',
+          width: 4.2,
+          coords: [
+            [-4.65, 43.22], [-4.63, 43.28], [-4.63, 43.33], [-4.58, 43.36], [-4.52, 43.39]
+          ],
+          concejos: ['Peñamellera Baja', 'Ribadedeva'],
+          concejosCercanos: ['Peñamellera Alta', 'Cabrales', 'Llanes', 'Onís', 'Cangas de Onís']
+        }
+      ];
+
+      const ALL_MOUTHS = [...new Set(RIVERS.map(r => r.mouth))];
+
+      const state = {
+        concejosFeatures: [],
+        byId: new Map(RIVERS.map(r => [r.id, r])),
+        mode: 'practice',
+        includeMouth: true,
+        includeConcejos: true,
+        showRiverNames: false,
+        showNames: false,
+        showConcejos: true,
+        phase: 'map', // 'map' | 'mouth' | 'concejos'
+        queue: [],
+        currentId: null,
+        totalInRound: RIVERS.length,
+        answeredIds: new Set(),
+        roundHits: 0,
+        roundMisses: 0,
+        roundFailedList: [],
+        streak: 0,
+        locked: false,
+        mapFailCounts: {},
+        mouthFailCounts: {},
+        concejosFailCounts: {},
+        riverStatus: {}, // id -> 'miss' | 'reveal'
+      };
+
+      const el = {
+        loader: document.getElementById('map-loader'),
+        mapContainer: document.getElementById('map-container'),
+        tooltip: document.getElementById('map-tooltip'),
+        questionPrefix: document.getElementById('question-prefix'),
+        questionName: document.getElementById('question-name'),
+        basinIndicator: document.getElementById('basin-indicator'),
+        mouthPanel: document.getElementById('mouth-panel'),
+        mouthRiverLabel: document.getElementById('mouth-river-label'),
+        mouthOptions: document.getElementById('mouth-options'),
+        mouthSkip: document.getElementById('mouth-skip'),
+        concejosPanel: document.getElementById('concejos-panel'),
+        concejosQuestionText: document.getElementById('concejos-question-text'),
+        concejosOptions: document.getElementById('concejos-options'),
+        concejosSkip: document.getElementById('concejos-skip'),
+        feedbackBar: document.getElementById('feedback-bar'),
+        modeIndicator: document.getElementById('mode-indicator'),
+        progressText: document.getElementById('progress-text'),
+        statHits: document.getElementById('stat-hits'),
+        statMisses: document.getElementById('stat-misses'),
+        statStreak: document.getElementById('stat-streak'),
+        statAccuracy: document.getElementById('stat-accuracy'),
+        reviewBadge: document.getElementById('review-badge'),
+        toggleMouth: document.getElementById('toggle-mouth'),
+        toggleRiversNames: document.getElementById('toggle-rivers-names'),
+        toggleRiversNamesWrap: document.getElementById('toggle-rivers-names-wrap'),
+        toggleNames: document.getElementById('toggle-names'),
+        toggleNamesWrap: document.getElementById('toggle-names-wrap'),
+        toggleConcejos: document.getElementById('toggle-concejos'),
+        resultsModal: document.getElementById('results-modal'),
+        confirmModal: document.getElementById('confirm-modal'),
+      };
+
+      let svg, g, pathGen, zoomBehavior, riverGroups, labelsSel, concejoLabelsSel;
+
+      function getConcejoName(f) {
+        return (f && f.properties && (f.properties.name || f.properties.NAMEUNIT || f.properties.nombre)) || '';
+      }
+
+      function loadStorage() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          state.mapFailCounts = saved.mapFailCounts || {};
+          state.mouthFailCounts = saved.mouthFailCounts || {};
+          state.concejosFailCounts = saved.concejosFailCounts || {};
+        } catch (err) {
+          console.warn('No se pudo leer localStorage:', err);
+        }
+      }
+
+      function saveStorage() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            mapFailCounts: state.mapFailCounts,
+            mouthFailCounts: state.mouthFailCounts,
+            concejosFailCounts: state.concejosFailCounts
+          }));
+        } catch (err) {
+          console.warn('No se pudo guardar localStorage:', err);
+        }
+      }
+
+      function getTotalFailCount(id) {
+        return (state.mapFailCounts[id] || 0) + (state.mouthFailCounts[id] || 0) + (state.concejosFailCounts[id] || 0);
+      }
+
+      function shuffle(arr) {
+        const a = [...arr];
+        for (let i = a.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [a[i], a[j]] = [a[j], a[i]];
+        }
+        return a;
+      }
+
+      // Normaliza nombres (minúsculas, sin tildes, sin espacios sobrantes) para evitar respuestas homónimas
+      function normalizeName(str) {
+        return String(str || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+
+      function enqueueUnique(id) {
+        if (!id || state.answeredIds.has(id) || state.queue.includes(id)) return;
+        const insertPos = Math.min(state.queue.length, Math.floor(Math.random() * 3) + 2);
+        state.queue.splice(insertPos, 0, id);
+      }
+
+      function getRiverColor(id) {
+        if (state.answeredIds.has(id)) return '#10b981'; // verde
+        const st = state.riverStatus[id];
+        if (st === 'miss') return '#f43f5e';   // rojo
+        if (st === 'reveal') return '#fbbf24'; // amarillo
+        return '#0ea5e9';                      // azul claro
+      }
+
+      function paintRivers() {
+        if (!riverGroups) return;
+        riverGroups.select('path.river-visible')
+          .attr('stroke', d => getRiverColor(d.id))
+          .attr('stroke-width', d => {
+            if (state.riverStatus[d.id] === 'reveal' || state.riverStatus[d.id] === 'miss') {
+              return d.width + 2.2;
+            }
+            if (state.answeredIds.has(d.id)) {
+              return d.width + 1;
+            }
+            return d.width;
+          })
+          .classed('pulse-answer', d => !state.answeredIds.has(d.id) && state.riverStatus[d.id] === 'reveal');
+      }
+
+      function updateLabelsVisibility() {
+        const allowNames = state.mode !== 'exam';
+        if (labelsSel) {
+          labelsSel.style('display', allowNames && state.showRiverNames ? 'block' : 'none');
+        }
+        if (concejoLabelsSel) {
+          const showConcejoLabels = allowNames && state.showNames && state.showConcejos;
+          concejoLabelsSel.style('display', showConcejoLabels ? 'block' : 'none');
+        }
+      }
+
+      function updateConcejosVisibility() {
+        if (!el.mapContainer) return;
+        el.mapContainer.classList.toggle('concejos-hidden', !state.showConcejos);
+        updateLabelsVisibility();
+      }
+
+      function setFeedback(text, type = 'neutral') {
+        const colors = {
+          neutral: 'text-slate-500',
+          success: 'text-emerald-700',
+          error: 'text-rose-700',
+          warning: 'text-amber-700'
+        };
+        el.feedbackBar.className = `mt-2 min-h-[24px] text-xs sm:text-sm font-semibold flex items-center gap-1.5 ${colors[type] || colors.neutral}`;
+        el.feedbackBar.textContent = text;
+      }
+
+      function updateUI() {
+        const done = state.answeredIds.size;
+        el.progressText.textContent = `${done} / ${state.totalInRound}`;
+        el.statHits.textContent = state.roundHits;
+        el.statMisses.textContent = state.roundMisses;
+        el.statStreak.textContent = state.streak;
+
+        const totalAttempts = state.roundHits + state.roundMisses;
+        const acc = totalAttempts > 0 ? Math.round((state.roundHits / totalAttempts) * 100) : 0;
+        el.statAccuracy.textContent = `${acc}%`;
+
+        const failedCount = RIVERS.filter(r => getTotalFailCount(r.id) > 0).length;
+        el.reviewBadge.textContent = failedCount;
+
+        const modeLabels = {
+          practice: 'Modo Práctica',
+          exam: 'Modo Examen (sin ayudas)',
+          review: 'Repaso de Fallos'
+        };
+        el.modeIndicator.textContent = modeLabels[state.mode];
+
+        document.querySelectorAll('.mode-btn').forEach(btn => {
+          const active = btn.dataset.mode === state.mode;
+          btn.classList.toggle('bg-white', active);
+          btn.classList.toggle('text-asturias-blue', active);
+          btn.classList.toggle('shadow-sm', active);
+          btn.classList.toggle('text-slate-600', !active);
+        });
+
+        if (state.mode === 'exam') {
+          el.toggleNames.disabled = true;
+          el.toggleNamesWrap.classList.add('opacity-50', 'cursor-not-allowed');
+          if (el.toggleRiversNames) {
+            el.toggleRiversNames.disabled = true;
+            el.toggleRiversNamesWrap.classList.add('opacity-50', 'cursor-not-allowed');
+          }
+        } else {
+          el.toggleNames.disabled = false;
+          el.toggleNamesWrap.classList.remove('opacity-50', 'cursor-not-allowed');
+          if (el.toggleRiversNames) {
+            el.toggleRiversNames.disabled = false;
+            el.toggleRiversNamesWrap.classList.remove('opacity-50', 'cursor-not-allowed');
+          }
+        }
+
+        updateLabelsVisibility();
+        updateConcejosVisibility();
+      }
+
+      function startRound(mode = state.mode) {
+        state.mode = mode;
+        state.answeredIds.clear();
+        state.riverStatus = {};
+        state.roundHits = 0;
+        state.roundMisses = 0;
+        state.roundFailedList = [];
+        state.streak = 0;
+        state.locked = false;
+        state.phase = 'map';
+
+        if (mode === 'exam') {
+          state.showNames = false;
+          state.showRiverNames = false;
+          el.toggleNames.checked = false;
+          if (el.toggleRiversNames) el.toggleRiversNames.checked = false;
+        }
+
+        let ids = RIVERS.map(r => r.id);
+        if (mode === 'review') {
+          const failedIds = ids.filter(id => getTotalFailCount(id) > 0);
+          if (failedIds.length === 0) {
+            state.queue = [];
+            state.totalInRound = 0;
+            state.currentId = null;
+            el.mouthPanel.classList.add('hidden');
+            el.concejosPanel.classList.add('hidden');
+            el.basinIndicator.classList.add('hidden');
+            el.questionName.textContent = '¡No tienes fallos pendientes!';
+            setFeedback('Practica o haz un examen para registrar ríos a repasar.', 'success');
+            paintRivers();
+            updateUI();
+            return;
+          }
+          ids = failedIds.sort((a, b) => getTotalFailCount(b) - getTotalFailCount(a) + (Math.random() - 0.5) * 2);
+        } else {
+          ids = shuffle(ids);
+        }
+
+        state.queue = ids;
+        state.totalInRound = ids.length;
+        paintRivers();
+        nextQuestion();
+        updateUI();
+      }
+
+      function nextQuestion() {
+        el.mouthPanel.classList.add('hidden');
+        el.concejosPanel.classList.add('hidden');
+        state.phase = 'map';
+
+        while (state.queue.length > 0 && state.answeredIds.has(state.queue[0])) {
+          state.queue.shift();
+        }
+
+        if (state.queue.length === 0) {
+          state.currentId = null;
+          el.basinIndicator.classList.add('hidden');
+          el.questionPrefix.textContent = '';
+          el.questionName.textContent = '¡Ronda completada!';
+          setFeedback('Has completado todos los ríos de esta ronda.', 'success');
+          showResultsModal();
+          return;
+        }
+
+        state.currentId = state.queue.shift();
+        const river = state.byId.get(state.currentId);
+        el.questionPrefix.textContent = 'Localiza el río:';
+        el.questionName.textContent = river.name;
+        el.basinIndicator.textContent = river.basin;
+        el.basinIndicator.classList.remove('hidden');
+        setFeedback('Pulsa directamente sobre el trazado del río en el mapa.', 'neutral');
+      }
+
+      function buildMouthOptions(correctMouth) {
+        const distractors = shuffle(ALL_MOUTHS.filter(m => m !== correctMouth)).slice(0, 3);
+        return shuffle([correctMouth, ...distractors]);
+      }
+
+      function enterMouthPhase(targetId) {
+        const river = state.byId.get(targetId);
+        state.phase = 'mouth';
+        state.locked = false;
+
+        el.concejosPanel.classList.add('hidden');
+        el.mouthRiverLabel.textContent = river.name;
+        el.mouthOptions.innerHTML = '';
+
+        const options = buildMouthOptions(river.mouth);
+        options.forEach(opt => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-asturias-light hover:border-asturias-blue text-xs sm:text-sm font-semibold text-slate-800 transition text-center';
+          btn.textContent = opt;
+          btn.addEventListener('click', () => handleMouthAnswer(opt, river.mouth, targetId, btn));
+          el.mouthOptions.appendChild(btn);
+        });
+
+        el.mouthPanel.classList.remove('hidden');
+        setFeedback(
+          state.includeConcejos
+            ? `Río acertado. Elige dónde desemboca el ${river.name} para pasar a los concejos.`
+            : `Río acertado. Ahora elige dónde desemboca el ${river.name} para pintarlo en verde.`,
+          'success'
+        );
+      }
+
+      function enterConcejosPhase(targetId) {
+        const river = state.byId.get(targetId);
+        state.phase = 'concejos';
+        state.locked = false;
+
+        el.mouthPanel.classList.add('hidden');
+        el.concejosOptions.innerHTML = '';
+
+        // Excluir cualquier concejo cuyo nombre normalizado coincida con el del río
+        const normRiver = normalizeName(river.name);
+        const validConcejos = river.concejos.filter(c => normalizeName(c) !== normRiver);
+        const validCercanos = river.concejosCercanos.filter(c => normalizeName(c) !== normRiver);
+
+        // Elegir entre tipo "sí" y tipo "no" asegurando que no se use un concejo homónimo
+        const canYes = validConcejos.length >= 1 && validCercanos.length >= 3;
+        const canNo = validCercanos.length >= 1 && (validConcejos.length >= 3 || river.concejos.length >= 3);
+        let qType = 'yes';
+        if (canYes && canNo) {
+          qType = Math.random() < 0.5 ? 'yes' : 'no';
+        } else if (canNo) {
+          qType = 'no';
+        } else if (!canYes) {
+          // Respaldo de seguridad si un río (p. ej. Ibias) no tiene suficientes opciones sin homónimo
+          qType = 'no';
+        }
+
+        let correctOption;
+        let options;
+        if (qType === 'yes' && canYes) {
+          correctOption = shuffle(validConcejos)[0];
+          const distractors = shuffle(validCercanos).slice(0, 3);
+          options = shuffle([correctOption, ...distractors]);
+          el.concejosQuestionText.textContent = `¿Por cuál de estos concejos SÍ pasa el río ${river.name}?`;
+        } else {
+          // En "NO pasa", la respuesta correcta sale siempre de validCercanos y los distractores priorizan validConcejos
+          const noPool = validCercanos.length >= 1 ? validCercanos : river.concejosCercanos;
+          correctOption = shuffle(noPool)[0];
+          const distractorPool = validConcejos.length >= 3 ? validConcejos : river.concejos;
+          const distractors = shuffle(distractorPool).slice(0, 3);
+          options = shuffle([correctOption, ...distractors]);
+          el.concejosQuestionText.textContent = `¿Por cuál de estos concejos NO pasa el río ${river.name}?`;
+        }
+
+        options.forEach(opt => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-asturias-light hover:border-asturias-blue text-xs sm:text-sm font-semibold text-slate-800 transition text-center';
+          btn.textContent = opt;
+          btn.addEventListener('click', () => handleConcejosAnswer(opt, correctOption, qType, targetId, btn));
+          el.concejosOptions.appendChild(btn);
+        });
+
+        el.concejosPanel.classList.remove('hidden');
+        setFeedback(`Elige la opción correcta sobre el trazado del ${river.name} para pintarlo en verde.`, 'warning');
+      }
+
+      function completeRiverSuccess(targetId) {
+        state.answeredIds.add(targetId);
+        delete state.riverStatus[targetId];
+
+        if (state.mode === 'review') {
+          state.mapFailCounts[targetId] = Math.max(0, (state.mapFailCounts[targetId] || 0) - 1);
+          state.mouthFailCounts[targetId] = Math.max(0, (state.mouthFailCounts[targetId] || 0) - 1);
+          state.concejosFailCounts[targetId] = Math.max(0, (state.concejosFailCounts[targetId] || 0) - 1);
+          saveStorage();
+        }
+
+        paintRivers();
+        updateUI();
+
+        state.locked = true;
+        setTimeout(() => {
+          state.locked = false;
+          nextQuestion();
+        }, 650);
+      }
+
+      function handleMouthAnswer(selected, correct, targetId, clickedBtn) {
+        if (state.locked || state.phase !== 'mouth') return;
+        state.locked = true;
+
+        const buttons = [...el.mouthOptions.querySelectorAll('button')];
+        buttons.forEach(b => { b.disabled = true; });
+
+        const river = state.byId.get(targetId);
+
+        if (selected === correct) {
+          clickedBtn.className = 'px-3 py-2 rounded-xl border border-emerald-500 bg-emerald-500 text-xs sm:text-sm font-bold text-white text-center';
+          state.roundHits++;
+          state.streak++;
+          updateUI();
+
+          if (state.includeConcejos) {
+            setFeedback(`¡Correcto! El ${river.name} desemboca en ${correct}. Ahora la pregunta de concejos.`, 'success');
+            setTimeout(() => {
+              enterConcejosPhase(targetId);
+            }, 550);
+          } else {
+            setFeedback(`¡Correcto! El ${river.name} desemboca en ${correct}.`, 'success');
+            completeRiverSuccess(targetId);
+          }
+        } else {
+          clickedBtn.className = 'px-3 py-2 rounded-xl border border-rose-500 bg-rose-500 text-xs sm:text-sm font-bold text-white text-center';
+          state.roundMisses++;
+          state.streak = 0;
+          state.mouthFailCounts[targetId] = (state.mouthFailCounts[targetId] || 0) + 1;
+          saveStorage();
+
+          if (!state.roundFailedList.includes(targetId)) {
+            state.roundFailedList.push(targetId);
+          }
+
+          if (state.mode === 'exam') {
+            state.answeredIds.add(targetId);
+            state.riverStatus[targetId] = 'miss';
+            paintRivers();
+            updateUI();
+            setFeedback('Respuesta de desembocadura registrada.', 'neutral');
+            setTimeout(() => {
+              el.mouthPanel.classList.add('hidden');
+              state.locked = false;
+              nextQuestion();
+            }, 450);
+          } else {
+            buttons.forEach(b => {
+              if (b.textContent === correct) {
+                b.className = 'px-3 py-2 rounded-xl border border-amber-400 bg-amber-100 text-xs sm:text-sm font-bold text-amber-900 text-center';
+              }
+            });
+            delete state.riverStatus[targetId];
+            enqueueUnique(targetId);
+            paintRivers();
+            updateUI();
+            setFeedback(`Fallaste: el ${river.name} desemboca en ${correct}. Volverá a salir.`, 'error');
+            setTimeout(() => {
+              el.mouthPanel.classList.add('hidden');
+              state.locked = false;
+              nextQuestion();
+            }, 1500);
+          }
+        }
+      }
+
+      function handleConcejosAnswer(selected, correct, qType, targetId, clickedBtn) {
+        if (state.locked || state.phase !== 'concejos') return;
+        state.locked = true;
+
+        const buttons = [...el.concejosOptions.querySelectorAll('button')];
+        buttons.forEach(b => { b.disabled = true; });
+
+        const river = state.byId.get(targetId);
+
+        if (selected === correct) {
+          clickedBtn.className = 'px-3 py-2 rounded-xl border border-emerald-500 bg-emerald-500 text-xs sm:text-sm font-bold text-white text-center';
+          state.roundHits++;
+          state.streak++;
+          setFeedback(
+            qType === 'yes'
+              ? `¡Correcto! El ${river.name} SÍ pasa por ${correct}.`
+              : `¡Correcto! El ${river.name} NO pasa por ${correct}.`,
+            'success'
+          );
+          completeRiverSuccess(targetId);
+        } else {
+          clickedBtn.className = 'px-3 py-2 rounded-xl border border-rose-500 bg-rose-500 text-xs sm:text-sm font-bold text-white text-center';
+          state.roundMisses++;
+          state.streak = 0;
+          state.concejosFailCounts[targetId] = (state.concejosFailCounts[targetId] || 0) + 1;
+          saveStorage();
+
+          if (!state.roundFailedList.includes(targetId)) {
+            state.roundFailedList.push(targetId);
+          }
+
+          if (state.mode === 'exam') {
+            state.answeredIds.add(targetId);
+            state.riverStatus[targetId] = 'miss';
+            paintRivers();
+            updateUI();
+            setFeedback('Respuesta de concejos registrada.', 'neutral');
+            setTimeout(() => {
+              el.concejosPanel.classList.add('hidden');
+              state.locked = false;
+              nextQuestion();
+            }, 450);
+          } else {
+            buttons.forEach(b => {
+              if (b.textContent === correct) {
+                b.className = 'px-3 py-2 rounded-xl border border-amber-400 bg-amber-100 text-xs sm:text-sm font-bold text-amber-900 text-center';
+              }
+            });
+            delete state.riverStatus[targetId];
+            enqueueUnique(targetId);
+            paintRivers();
+            updateUI();
+            setFeedback(
+              qType === 'yes'
+                ? `Fallaste: el ${river.name} SÍ pasa por ${correct}. Volverá a salir.`
+                : `Fallaste: el ${river.name} NO pasa por ${correct}. Volverá a salir.`,
+              'error'
+            );
+            setTimeout(() => {
+              el.concejosPanel.classList.add('hidden');
+              state.locked = false;
+              nextQuestion();
+            }, 1500);
+          }
+        }
+      }
+
+      function handleRiverClick(event, d) {
+        if (state.locked || !state.currentId || state.phase !== 'map') return;
+        const clickedId = d.id;
+        if (state.answeredIds.has(clickedId)) return;
+
+        const targetId = state.currentId;
+        const clickedRiver = state.byId.get(clickedId);
+        const targetRiver = state.byId.get(targetId);
+
+        if (clickedId === targetId) {
+          state.roundHits++;
+          state.streak++;
+
+          if (state.includeMouth) {
+            state.riverStatus[targetId] = 'reveal';
+            paintRivers();
+            updateUI();
+            enterMouthPhase(targetId);
+          } else if (state.includeConcejos) {
+            state.riverStatus[targetId] = 'reveal';
+            paintRivers();
+            updateUI();
+            enterConcejosPhase(targetId);
+          } else {
+            setFeedback(`¡Correcto! Has localizado el río ${targetRiver.name}.`, 'success');
+            completeRiverSuccess(targetId);
+          }
+        } else {
+          state.roundMisses++;
+          state.streak = 0;
+          state.mapFailCounts[targetId] = (state.mapFailCounts[targetId] || 0) + 1;
+          saveStorage();
+
+          if (!state.roundFailedList.includes(targetId)) {
+            state.roundFailedList.push(targetId);
+          }
+
+          if (state.mode === 'exam') {
+            state.answeredIds.add(targetId);
+            state.riverStatus[targetId] = 'miss';
+            paintRivers();
+            updateUI();
+            setFeedback('Respuesta registrada. Pasando al siguiente río...', 'neutral');
+            state.locked = true;
+            setTimeout(() => {
+              state.locked = false;
+              nextQuestion();
+            }, 400);
+          } else {
+            const prevClickedStatus = state.riverStatus[clickedId];
+            state.riverStatus[clickedId] = 'miss';
+            state.riverStatus[targetId] = 'reveal';
+            enqueueUnique(targetId);
+            paintRivers();
+            updateUI();
+            setFeedback(`Fallaste: pulsaste el ${clickedRiver.name}. El correcto era el ${targetRiver.name} (en amarillo).`, 'error');
+
+            state.locked = true;
+            setTimeout(() => {
+              if (!state.answeredIds.has(clickedId)) {
+                if (prevClickedStatus) state.riverStatus[clickedId] = prevClickedStatus;
+                else delete state.riverStatus[clickedId];
+              }
+              if (!state.answeredIds.has(targetId)) {
+                delete state.riverStatus[targetId];
+              }
+              paintRivers();
+              state.locked = false;
+              nextQuestion();
+            }, 1400);
+          }
+        }
+      }
+
+      function showResultsModal() {
+        const totalAttempts = state.roundHits + state.roundMisses;
+        const acc = totalAttempts > 0 ? Math.round((state.roundHits / totalAttempts) * 100) : 0;
+        const grade = ((acc / 100) * 10).toFixed(1).replace('.0', '');
+
+        document.getElementById('modal-subtitle').textContent =
+          state.mode === 'exam' ? 'Resultado del Examen' : (state.mode === 'review' ? 'Repaso Finalizado' : 'Práctica Finalizada');
+        document.getElementById('modal-title').textContent = acc >= 50 ? '¡Buen trabajo!' : 'Sigue practicando';
+        document.getElementById('modal-grade').textContent = grade;
+        document.getElementById('modal-hits').textContent = state.roundHits;
+        document.getElementById('modal-misses').textContent = state.roundMisses;
+        document.getElementById('modal-acc').textContent = `${acc}%`;
+
+        const listEl = document.getElementById('modal-failed-list');
+        const sectionEl = document.getElementById('modal-failed-section');
+        const reviewBtn = document.getElementById('modal-review-btn');
+        listEl.innerHTML = '';
+
+        if (state.roundFailedList.length === 0) {
+          sectionEl.classList.add('hidden');
+          reviewBtn.classList.add('hidden');
+        } else {
+          sectionEl.classList.remove('hidden');
+          reviewBtn.classList.remove('hidden');
+          state.roundFailedList.forEach(id => {
+            const river = state.byId.get(id);
+            const chip = document.createElement('span');
+            chip.className = 'px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold';
+            chip.textContent = `${river.name} (→ ${river.mouth})`;
+            listEl.appendChild(chip);
+          });
+        }
+
+        el.resultsModal.classList.remove('hidden');
+      }
+
+      function renderMap() {
+        const container = el.mapContainer;
+        const width = container.clientWidth || 900;
+        const height = container.clientHeight || 540;
+
+        container.innerHTML = '';
+        svg = d3.select(container)
+          .append('svg')
+          .attr('viewBox', `0 0 ${width} ${height}`)
+          .attr('preserveAspectRatio', 'xMidYMid meet')
+          .style('width', '100%')
+          .style('height', '100%')
+          .style('display', 'block');
+
+        g = svg.append('g');
+
+        const collection = { type: 'FeatureCollection', features: state.concejosFeatures };
+        const projection = d3.geoMercator().fitExtent([[24, 24], [width - 24, height - 24]], collection);
+        pathGen = d3.geoPath().projection(projection);
+
+        // 1. Fondo con los 78 concejos de Asturias
+        g.append('g')
+          .attr('class', 'concejos-layer')
+          .selectAll('path')
+          .data(state.concejosFeatures)
+          .enter()
+          .append('path')
+          .attr('class', 'concejo-bg')
+          .attr('d', pathGen);
+
+        // 1b. Etiquetas de los concejos (debajo de los ríos, sin capturar clics)
+        concejoLabelsSel = g.append('g')
+          .attr('class', 'concejo-labels-layer')
+          .selectAll('text.concejo-label')
+          .data(state.concejosFeatures)
+          .enter()
+          .append('text')
+          .attr('class', 'concejo-label')
+          .attr('transform', d => {
+            const c = pathGen.centroid(d);
+            return Number.isFinite(c[0]) ? `translate(${c[0]}, ${c[1]})` : 'translate(-999,-999)';
+          })
+          .style('font-size', d => {
+            const area = pathGen.area(d);
+            if (area > 2000) return '9.5px';
+            if (area > 800) return '7.5px';
+            return '6px';
+          })
+          .text(d => getConcejoName(d));
+
+        // 2. Capa de ríos (cada río tiene línea visible + línea invisible gruesa para tocar fácil en móvil)
+        const riverGeo = RIVERS.map(r => ({
+          ...r,
+          geo: {
+            type: 'Feature',
+            properties: { id: r.id, name: r.name },
+            geometry: { type: 'LineString', coordinates: r.coords }
+          }
+        }));
+
+        riverGroups = g.append('g')
+          .attr('class', 'rivers-layer')
+          .selectAll('g.river-group')
+          .data(riverGeo)
+          .enter()
+          .append('g')
+          .attr('class', 'river-group');
+
+        riverGroups.append('path')
+          .attr('class', 'river-visible')
+          .attr('d', d => pathGen(d.geo))
+          .attr('stroke', d => getRiverColor(d.id))
+          .attr('stroke-width', d => d.width);
+
+        // Línea invisible más ancha para facilitar el toque en móvil
+        riverGroups.append('path')
+          .attr('class', 'river-hit')
+          .attr('d', d => pathGen(d.geo))
+          .on('click', handleRiverClick)
+          .on('mousemove', (event, d) => {
+            if (!state.showRiverNames || state.mode === 'exam' || 'ontouchstart' in window) {
+              el.tooltip.classList.add('hidden');
+              return;
+            }
+            el.tooltip.textContent = `${d.name} (→ ${d.mouth})`;
+            el.tooltip.style.left = `${event.clientX + 12}px`;
+            el.tooltip.style.top = `${event.clientY - 28}px`;
+            el.tooltip.classList.remove('hidden');
+          })
+          .on('mouseleave', () => {
+            el.tooltip.classList.add('hidden');
+          });
+
+        // 3. Etiquetas de los ríos en el punto medio del trazado
+        labelsSel = g.append('g')
+          .attr('class', 'river-labels-layer')
+          .selectAll('text.river-label')
+          .data(riverGeo)
+          .enter()
+          .append('text')
+          .attr('class', 'river-label')
+          .attr('transform', d => {
+            const mid = d.coords[Math.floor(d.coords.length / 2)];
+            const p = projection(mid);
+            return p ? `translate(${p[0]}, ${p[1] - 6})` : 'translate(-999,-999)';
+          })
+          .style('font-size', '10px')
+          .text(d => d.name);
+
+        // 4. Zoom y desplazamiento
+        zoomBehavior = d3.zoom()
+          .scaleExtent([1, 8])
+          .on('zoom', (event) => {
+            g.attr('transform', event.transform);
+          });
+
+        svg.call(zoomBehavior);
+        updateLabelsVisibility();
+        updateConcejosVisibility();
+      }
+
+      async function loadScript(urls) {
+        for (const url of urls) {
+          try {
+            await new Promise((resolve, reject) => {
+              const s = document.createElement('script');
+              s.src = url;
+              s.async = true;
+              s.onload = () => resolve();
+              s.onerror = () => reject(new Error(`Error cargando ${url}`));
+              document.head.appendChild(s);
+            });
+            return true;
+          } catch (e) {
+            console.warn(e.message);
+          }
+        }
+        return false;
+      }
+
+      async function ensureLibraries() {
+        if (typeof window.d3 === 'undefined') {
+          await loadScript([
+            'https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js',
+            'https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js',
+            'https://unpkg.com/d3@7/dist/d3.min.js'
+          ]);
+        }
+        if (typeof window.topojson === 'undefined') {
+          await loadScript([
+            'https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js',
+            'https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js'
+          ]);
+        }
+        return typeof window.d3 !== 'undefined' && typeof window.topojson !== 'undefined';
+      }
+
+      async function loadAsturiasMap() {
+        el.loader.innerHTML = `
+          <div class="w-10 h-10 border-4 border-slate-200 border-t-asturias-blue rounded-full animate-spin"></div>
+          <p class="text-sm font-semibold text-slate-700">Cargando cartografía de Asturias y trazado de ríos...</p>
+        `;
+        el.loader.classList.remove('hidden');
+
+        const libsReady = await ensureLibraries();
+        if (!libsReady) {
+          el.loader.innerHTML = `
+            <p class="text-sm font-bold text-rose-600">No se pudieron cargar las librerías del mapa (D3 / TopoJSON).</p>
+            <p class="text-xs text-slate-500">Comprueba tu conexión a internet o si hay un bloqueador de scripts.</p>
+            <button id="retry-map-btn" class="mt-2 px-4 py-2 rounded-xl bg-asturias-blue text-white text-xs font-semibold">Reintentar</button>
+          `;
+          document.getElementById('retry-map-btn')?.addEventListener('click', loadAsturiasMap);
+          return;
+        }
+
+        let topo = null;
+        for (const url of TOPO_URLS) {
+          try {
+            const res = await fetch(url);
+            if (res.ok) {
+              topo = await res.json();
+              break;
+            }
+          } catch (e) {
+            console.warn('Fallo al cargar desde', url, e);
+          }
+        }
+
+        if (!topo || !topo.objects || !topo.objects.municipalities) {
+          el.loader.innerHTML = `
+            <p class="text-sm font-bold text-rose-600">No se pudo cargar el mapa desde el servidor CDN.</p>
+            <p class="text-xs text-slate-500">Comprueba tu conexión y reintenta.</p>
+            <button id="retry-map-btn" class="mt-2 px-4 py-2 rounded-xl bg-asturias-blue text-white text-xs font-semibold">Reintentar</button>
+          `;
+          document.getElementById('retry-map-btn')?.addEventListener('click', loadAsturiasMap);
+          return;
+        }
+
+        const allMunis = topojson.feature(topo, topo.objects.municipalities).features;
+        state.concejosFeatures = allMunis.filter(f => String(f.id).startsWith('33'));
+
+        el.loader.classList.add('hidden');
+        renderMap();
+        startRound('practice');
+      }
+
+      document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const mode = btn.dataset.mode;
+          if (mode === state.mode && mode !== 'review') return;
+          startRound(mode);
+        });
+      });
+
+      el.toggleMouth.addEventListener('change', (e) => {
+        state.includeMouth = e.target.checked;
+        if (!state.includeMouth && state.phase === 'mouth') {
+          el.mouthPanel.classList.add('hidden');
+          if (state.includeConcejos && state.currentId) {
+            enterConcejosPhase(state.currentId);
+          } else if (state.currentId) {
+            completeRiverSuccess(state.currentId);
+          } else {
+            state.locked = false;
+            nextQuestion();
+          }
+        }
+      });
+
+      if (el.toggleRiversNames) {
+        el.toggleRiversNames.addEventListener('change', (e) => {
+          if (state.mode === 'exam') {
+            e.target.checked = false;
+            state.showRiverNames = false;
+            updateLabelsVisibility();
+            return;
+          }
+          state.showRiverNames = e.target.checked;
+          updateLabelsVisibility();
+        });
+      }
+
+      el.mouthSkip.addEventListener('click', () => {
+        if (state.phase !== 'mouth' || !state.currentId) return;
+        const targetId = state.currentId;
+        state.mouthFailCounts[targetId] = (state.mouthFailCounts[targetId] || 0) + 1;
+        saveStorage();
+        if (!state.roundFailedList.includes(targetId)) state.roundFailedList.push(targetId);
+        delete state.riverStatus[targetId];
+        enqueueUnique(targetId);
+        el.mouthPanel.classList.add('hidden');
+        state.locked = false;
+        paintRivers();
+        updateUI();
+        nextQuestion();
+      });
+
+      el.concejosSkip.addEventListener('click', () => {
+        if (state.phase !== 'concejos' || !state.currentId) return;
+        const targetId = state.currentId;
+        state.concejosFailCounts[targetId] = (state.concejosFailCounts[targetId] || 0) + 1;
+        saveStorage();
+        if (!state.roundFailedList.includes(targetId)) state.roundFailedList.push(targetId);
+        delete state.riverStatus[targetId];
+        enqueueUnique(targetId);
+        el.concejosPanel.classList.add('hidden');
+        state.locked = false;
+        paintRivers();
+        updateUI();
+        nextQuestion();
+      });
+
+      el.toggleNames.addEventListener('change', (e) => {
+        if (state.mode === 'exam') {
+          e.target.checked = false;
+          state.showNames = false;
+          updateLabelsVisibility();
+          return;
+        }
+        state.showNames = e.target.checked;
+        updateLabelsVisibility();
+      });
+
+      el.toggleConcejos.addEventListener('change', (e) => {
+        state.showConcejos = e.target.checked;
+        updateConcejosVisibility();
+      });
+
+      document.getElementById('zoom-in').addEventListener('click', () => {
+        if (svg && zoomBehavior) svg.transition().duration(250).call(zoomBehavior.scaleBy, 1.4);
+      });
+      document.getElementById('zoom-out').addEventListener('click', () => {
+        if (svg && zoomBehavior) svg.transition().duration(250).call(zoomBehavior.scaleBy, 0.72);
+      });
+      document.getElementById('zoom-reset').addEventListener('click', () => {
+        if (svg && zoomBehavior) svg.transition().duration(300).call(zoomBehavior.transform, d3.zoomIdentity);
+      });
+
+      const openConfirm = () => el.confirmModal.classList.remove('hidden');
+      document.getElementById('btn-reset-desktop').addEventListener('click', openConfirm);
+      document.getElementById('btn-reset-mobile').addEventListener('click', openConfirm);
+      document.getElementById('confirm-cancel').addEventListener('click', () => el.confirmModal.classList.add('hidden'));
+      document.getElementById('confirm-round-only').addEventListener('click', () => {
+        el.confirmModal.classList.add('hidden');
+        startRound(state.mode);
+      });
+      document.getElementById('confirm-all').addEventListener('click', () => {
+        state.mapFailCounts = {};
+        state.mouthFailCounts = {};
+        state.concejosFailCounts = {};
+        saveStorage();
+        el.confirmModal.classList.add('hidden');
+        startRound('practice');
+      });
+
+      document.getElementById('modal-close').addEventListener('click', () => el.resultsModal.classList.add('hidden'));
+      document.getElementById('modal-restart-btn').addEventListener('click', () => {
+        el.resultsModal.classList.add('hidden');
+        startRound(state.mode);
+      });
+      document.getElementById('modal-review-btn').addEventListener('click', () => {
+        el.resultsModal.classList.add('hidden');
+        startRound('review');
+      });
+
+      window.addEventListener('resize', () => {
+        if (state.concejosFeatures.length > 0) renderMap();
+      });
+
+      loadStorage();
+      loadAsturiasMap();
+    })();
+  </script>
+</body>
+</html>
